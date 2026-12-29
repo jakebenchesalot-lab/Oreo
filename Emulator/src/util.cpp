@@ -27,21 +27,29 @@ size_t bounded(uint8_t* at, size_t remaining) {
 
 } // namespace
 
+namespace {
+constexpr DWORD kExecMask = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+
+bool page_is_executable(const void* at) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    return VirtualQuery(at, &mbi, sizeof(mbi)) == sizeof(mbi) && (mbi.Protect & kExecMask) != 0;
+}
+} // namespace
+
 bool wr(uint8_t* dst, const uint8_t* src, size_t len, DWORD prot) {
     if (!dst || !src || len == 0) return false;
     size_t done = 0;
     while (done < len) {
         uint8_t* at = dst + done;
         size_t part = bounded(at, len - done);
+        // Keep executable pages executable for the whole patch. Going through
+        // PAGE_READWRITE first opens a short NX window on the page; another
+        // thread executing code (or a trampoline) sharing that page then dies
+        // with an execute access violation. Jump straight to RWX instead.
+        const DWORD writable = page_is_executable(at) ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
         DWORD old = 0;
-        if (!VirtualProtect(at, part, PAGE_READWRITE, &old)) {
+        if (!VirtualProtect(at, part, writable, &old)) {
             return false;
-        }
-        // Keep executable pages executable while patching: other threads and
-        // our own follow-up calls may run code sharing the page.
-        if ((old & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0) {
-            DWORD tmp = 0;
-            if (!VirtualProtect(at, part, PAGE_EXECUTE_READWRITE, &tmp)) return false;
         }
         std::memcpy(at, src + done, part);
         if (!FlushInstructionCache(GetCurrentProcess(), at, part)) {
@@ -67,13 +75,10 @@ bool wr_zero(uint8_t* dst, size_t len, DWORD prot) {
     while (done < len) {
         uint8_t* at = dst + done;
         size_t part = bounded(at, len - done);
+        const DWORD writable = page_is_executable(at) ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
         DWORD old = 0;
-        if (!VirtualProtect(at, part, PAGE_READWRITE, &old)) {
+        if (!VirtualProtect(at, part, writable, &old)) {
             return false;
-        }
-        if ((old & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0) {
-            DWORD tmp = 0;
-            if (!VirtualProtect(at, part, PAGE_EXECUTE_READWRITE, &tmp)) return false;
         }
         std::memset(at, 0, part);
         if (!FlushInstructionCache(GetCurrentProcess(), at, part)) {
@@ -94,8 +99,9 @@ bool wr_zero(uint8_t* dst, size_t len, DWORD prot) {
 
 bool poke(void* slot, const uint8_t* bytes, size_t len) {
     if (!slot || !bytes || len == 0) return false;
+    const DWORD writable = page_is_executable(slot) ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
     DWORD old = 0;
-    if (!VirtualProtect(slot, len, PAGE_READWRITE, &old)) {
+    if (!VirtualProtect(slot, len, writable, &old)) {
         return false;
     }
     std::memcpy(slot, bytes, len);

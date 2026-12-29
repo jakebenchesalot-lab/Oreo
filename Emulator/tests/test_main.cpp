@@ -59,7 +59,6 @@ void test_config() {
 
     config::ConfigValues cfg{};
     config::init_defaults(cfg);
-    CHECK((cfg.bits & (1u << 8)) != 0); // stealth defaults on, like emu.ini/README
     const char ini[] = "# comment\n"
                        "[general]\n"
                        "debug_log = true\n"
@@ -71,7 +70,6 @@ void test_config() {
                        "hwid_seed = 0xCAFEBABE\n";
     config::parse_ini_text(ini, sizeof(ini) - 1, cfg);
     CHECK((cfg.bits & (1u << 10)) != 0);
-    CHECK((cfg.bits & (1u << 8)) == 0);
     CHECK(wcscmp(cfg.module_dll, L"C:\\Mods\\custom.dll") == 0);
     CHECK(cfg.has_hwid_seed && cfg.hwid_seed == 0xCAFEBABEu);
 
@@ -487,6 +485,17 @@ void test_dir_layouts() {
     const wchar_t* hidden_name = L"module.dll";
     CHECK(probes::is_self_module_name_w(hidden_name));
 
+    // Directory hiding is gated by the stealth flag. The compiled default keeps
+    // PEB hiding off, so enable the flag just for the filter checks below.
+    uint32_t stealth_mask = 0;
+    const oreo::emu_api::FlagInfo* ft = config::flag_table();
+    for (size_t i = 0; i < config::flag_count(); ++i) {
+        if (std::strcmp(ft[i].name, "stealth") == 0) stealth_mask = ft[i].mask;
+    }
+    CHECK(stealth_mask != 0);
+    const bool stealth_was_on = config::flag_get(stealth_mask);
+    config::flag_assign(stealth_mask, true);
+
     for (const Case& c : cases) {
         uint32_t len_off = 0;
         uint32_t name_off = 0;
@@ -546,6 +555,7 @@ void test_dir_layouts() {
         std::memcpy(&tail_next, tail, 4);
         CHECK(tail_next == 0);
     }
+    config::flag_assign(stealth_mask, stealth_was_on);
     ++g_pass;
 }
 

@@ -77,8 +77,14 @@ bool read_f64(uintptr_t addr, double& out) {
 
 bool write_u32(uintptr_t addr, uint32_t value) {
     if (!committed(addr, 4)) return false;
+    MEMORY_BASIC_INFORMATION mbi{};
+    const bool executable = VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == sizeof(mbi) &&
+                            (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                                            PAGE_EXECUTE_WRITECOPY)) != 0;
     DWORD old = 0;
-    if (!VirtualProtect(reinterpret_cast<LPVOID>(addr), 4, PAGE_READWRITE, &old)) return false;
+    if (!VirtualProtect(reinterpret_cast<LPVOID>(addr), 4, executable ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE,
+                        &old))
+        return false;
     std::memcpy(reinterpret_cast<void*>(addr), &value, 4);
     DWORD tmp = 0;
     VirtualProtect(reinterpret_cast<LPVOID>(addr), 4, old, &tmp);

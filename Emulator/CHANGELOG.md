@@ -6,6 +6,24 @@ All notable changes for **2026-12-22** and **2026-12-23** are documented here.
 
 Baseline client: `0.751.0.7511602` (`version-c1f9d027352b4852`).
 
+### 0.751.0.7511608 hotfix (2026-12-29)
+
+- **Working payload restored**: `assets/payload.zst` is now the 37,446,849 B payload
+  (restore SHA-256 `69b40ffe...`). The previous 42,127,855 B payload made the
+  updated client fail settings downloads with `SslConnectFail` / OpenSSL
+  `bad signature`, so flags never loaded and the Module bridge never appeared.
+- **Executable-page patch safety**: `util::wr`, `util::wr_zero`, `util::poke` and
+  `violation::write_u32` check the current protection and switch executable pages
+  straight to `PAGE_EXECUTE_READWRITE`. They no longer pass through
+  `PAGE_READWRITE`, which opened an NX window while another thread executed code
+  on the same page.
+- **Stealth default** set to `false` to match upstream (PEB hiding is a Hyperion
+  hidden-module candidate); `emu.ini` still enables it explicitly.
+- **Live check**: 7/7 starts loaded flags and RenderView with zero TLS errors and
+  a working Module bridge (`0.751.0.7511608`, status OK, Checker CLEAN, 0 confirmed
+  detections). Script execution through the bridge was accepted (`batchId:1`) but
+  in-game execution was not tested because no place was loaded.
+
 ### RakNet Read-Only Tap + Telemetry v3 (2026-12-25)
 
 - **Passive Winsock datagram tap**: hooked `WSASendTo`, `WSARecvFrom` and

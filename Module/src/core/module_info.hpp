@@ -3,7 +3,7 @@
 #include "core/roblox/security/xorstr.hpp"
 
 #ifndef OREO_VERSION
-#define OREO_VERSION "1.7.1"
+#define OREO_VERSION "1.7.2"
 #endif
 
 namespace ModuleInfo
