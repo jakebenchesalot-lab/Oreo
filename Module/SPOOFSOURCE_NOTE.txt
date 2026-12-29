@@ -1,0 +1,14 @@
+getspoofsource / setspoofsource
+
+Already implemented natively in src/client/env/libs/debug/debug.cpp:
+- setspoofsource(target, source) -> boolean   (debug.cpp:1388)
+- getspoofsource([target]) -> string?          (debug.cpp:1430)
+- per-Proto spoof table g_SpoofedSources honoured by debug.info ("s") at debug.cpp:95-111, 1214-1240.
+The duplicate stub added earlier in misc.cpp was removed so the real implementation is not overwritten.
+
+trampoline_hook (docs-only)
+
+Status: stub in src/client/env/libs/oth/oth.cpp returns arg #1 unchanged.
+No implementation in supQ (Trampoline.hpp only has trampoline_call) or Real sources.
+Likely meant to install a trampoline-based hook target (see Trampoline.hpp pc_for_line
+fake frames). Implement once semantics are known.

@@ -1,0 +1,122 @@
+name: Build & Release Oreo
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without v (defaults to OREO_VERSION in Module/src/core/module_info.hpp)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip zstandard
+
+      - name: Build Emulator
+        shell: pwsh
+        run: |
+          Set-Location Emulator
+          powershell -ExecutionPolicy Bypass -File build.ps1 -Test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/validate.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build Module
+        shell: pwsh
+        run: |
+          msbuild Module\Oreo.vcxproj /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = "Module\build\bin\x64\Release\Module.dll"
+          if (-not (Test-Path $dll)) { throw "Missing build output: $dll" }
+
+      - name: Build UI
+        shell: pwsh
+        run: |
+          Set-Location UI
+          powershell -ExecutionPolicy Bypass -File build.ps1 -Toolset v143
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Bootstrapper
+        shell: pwsh
+        run: |
+          dotnet build Bootstrapper\Bootstrapper.csproj -c Release -p:EnableSourceLink=false -p:DebugType=None
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Resolve version and client tag
+        id: ver
+        shell: pwsh
+        run: |
+          $ver = "${{ github.event.inputs.version }}".Trim().TrimStart('v')
+          if (-not $ver) {
+            $info = Get-Content "Module\src\core\module_info.hpp" -Raw
+            if ($info -match '#define\s+OREO_VERSION\s+"([^"]+)"') { $ver = $Matches[1] } else { throw "OREO_VERSION not found" }
+          }
+          $em = Get-Content "Emulator\include\profile.hpp" -Raw
+          $clientVer = ""
+          if ($em -match 'CLIENT_VERSION\s*=\s*"([^"]+)"') { $clientVer = $Matches[1] }
+          $mod = Get-Content "Module\src\core\module_info.hpp" -Raw
+          $clientTag = ""
+          if ($mod -match 'SupportedClientTag\s*=\s*"([^"]+)"') { $clientTag = $Matches[1] }
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "tag=v$ver" >> $env:GITHUB_OUTPUT
+          "client_version=$clientVer" >> $env:GITHUB_OUTPUT
+          "client_tag=$clientTag" >> $env:GITHUB_OUTPUT
+
+      - name: Assemble release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item Emulator/build/RobloxPlayerBeta.dll dist/RobloxPlayerBeta.dll
+          Copy-Item Emulator/build/artifacts.sha256 dist/artifacts.sha256
+          Copy-Item Emulator/emu.ini dist/emu.ini
+          Copy-Item Module/build/bin/x64/Release/Module.dll dist/Module.dll
+          Copy-Item UI/build/bin/x64/Release/OreoUI.exe dist/OreoUI.exe
+          Copy-Item Bootstrapper/bin/Release/net48/Oreo-Setup.exe dist/Oreo-Setup.exe
+          $lines = @()
+          foreach ($name in @("Module.dll", "RobloxPlayerBeta.dll", "OreoUI.exe", "Oreo-Setup.exe", "emu.ini")) {
+            $h = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLower()
+            $lines += "$h  $name"
+          }
+          $lines | Out-File -FilePath dist/SHA256SUMS.txt -Encoding ascii
+          Get-ChildItem dist | Format-Table Name, Length -AutoSize
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Oreo ${{ steps.ver.outputs.tag }} (Roblox ${{ steps.ver.outputs.client_version }})
+          body: |
+            - **Oreo version:** `${{ steps.ver.outputs.version }}`
+            - **Roblox client:** `${{ steps.ver.outputs.client_version }}`
+            - **Client version tag:** `${{ steps.ver.outputs.client_tag }}`
+            - **Contains:** `RobloxPlayerBeta.dll`, `Module.dll`, `OreoUI.exe`, `Oreo-Setup.exe`, `emu.ini`, `artifacts.sha256`, `SHA256SUMS.txt`
+          files: |
+            dist/RobloxPlayerBeta.dll
+            dist/Module.dll
+            dist/OreoUI.exe
+            dist/Oreo-Setup.exe
+            dist/emu.ini
+            dist/artifacts.sha256
+            dist/SHA256SUMS.txt
+          make_latest: true

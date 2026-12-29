@@ -1,0 +1,63 @@
+name: Build and Release
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release
+        run: cargo build --release --locked
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $sha = "${{ github.sha }}"
+          $short = $sha.Substring(0, 7)
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $exe = "dist/oreo_dumper-windows-x64-$short.exe"
+          Copy-Item target/release/oreo_dumper.exe $exe
+          "RELEASE_TAG=build-$short" >> $env:GITHUB_ENV
+          "RELEASE_FILE=$exe" >> $env:GITHUB_ENV
+          "RELEASE_NAME=oreo_dumper $short" >> $env:GITHUB_ENV
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oreo_dumper-windows-x64-${{ github.sha }}
+          path: ${{ env.RELEASE_FILE }}
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $file = $env:RELEASE_FILE
+          $name = $env:RELEASE_NAME
+          $sha = "${{ github.sha }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $file --clobber
+          } else {
+            gh release create $tag $file --target $sha --title $name --notes "Automated Windows x64 build for commit $sha."
+          }

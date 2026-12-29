@@ -1,0 +1,1 @@
+this dumper is based on Nikky(papernikky) tutorial : https://github.com/papernikky/Roblox-Offset-Guides-for-educational-purposes/ and codexvsberserkerxylo : https://github.com/codexvsberserkerxylo/offsets/tree/main. all credit goes to them ❤️
